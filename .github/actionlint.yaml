@@ -1,0 +1,6 @@
+# actionlint 1.7.12 does not know these job context properties yet.
+paths:
+  .github/workflows/auto-merge.yml:
+    ignore:
+      - '^property "workflow_repository" is not defined in object type \{'
+      - '^property "workflow_sha" is not defined in object type \{'
