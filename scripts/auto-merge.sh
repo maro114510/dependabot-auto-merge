@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Decides whether a Dependabot pull request may proceed to auto-merge.
+# Decides whether a Dependabot pull request may proceed to auto-merge, and
+# merges an eligible one once every check observed on it has passed.
 #
 # Input, from environment variables:
 #   REPO                       owner/name of the repository
 #   PR                         pull request number
 #   UPDATED_DEPENDENCIES_JSON  the updated-dependencies-json output of dependabot/fetch-metadata
-#   GH_TOKEN                   token that gh uses to read the pull request commits
+#   MERGE_METHOD               squash, merge, or rebase
+#   WAIT_MINUTES               minutes to wait for the checks, from 1 to 25
+#   EXPECTED_HEAD              head commit SHA of the pull request in the triggering event
+#   CHECK_RUN_ID               check run ID of the job running this script
+#   GH_TOKEN                   token that gh uses to read and merge the pull request
 #
 # Writes eligible=true or eligible=false to $GITHUB_OUTPUT when it is set.
-# An ineligible pull request ends with a notice and exit 0; malformed input or
-# an API failure ends with an error and a non-zero exit.
+# An ineligible pull request, or one left open while waiting, ends with a
+# notice and exit 0; a rejected merge ends with a warning and exit 0; malformed
+# input or an API failure ends with an error and a non-zero exit.
 set -euo pipefail
 
 fail() {
@@ -25,13 +31,26 @@ left_open() {
   exit 0
 }
 
+not_merged() {
+  echo "::notice::$1; leaving the pull request open."
+  exit 0
+}
+
 repo="${REPO:-}"
 pr="${PR:-}"
 dependencies="${UPDATED_DEPENDENCIES_JSON:-}"
+merge_method="${MERGE_METHOD:-}"
+wait_minutes="${WAIT_MINUTES:-}"
+expected_head="${EXPECTED_HEAD:-}"
+check_run_id="${CHECK_RUN_ID:-}"
 
 [[ "$repo" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || fail "REPO must be owner/name"
 [[ "$pr" =~ ^[1-9][0-9]*$ ]] || fail "PR must be a pull request number"
 [[ -n "$dependencies" ]] || fail "UPDATED_DEPENDENCIES_JSON is empty"
+[[ "$merge_method" =~ ^(squash|merge|rebase)$ ]] || fail "MERGE_METHOD must be squash, merge, or rebase"
+[[ "$wait_minutes" =~ ^([1-9]|1[0-9]|2[0-5])$ ]] || fail "WAIT_MINUTES must be a whole number from 1 to 25"
+[[ "$expected_head" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || fail "EXPECTED_HEAD must be a commit SHA"
+[[ "$check_run_id" =~ ^[1-9][0-9]*$ ]] || fail "CHECK_RUN_ID must be the check run ID of this job"
 
 # The update type is judged per dependency: the group-level update type ignores
 # a dependency that has none.
@@ -76,3 +95,51 @@ echo "Every dependency is a patch or minor update to a released version, and eve
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   echo "eligible=true" >>"$GITHUB_OUTPUT"
 fi
+
+# A push after the triggering event starts a run of its own for the new head.
+require_unchanged_head() {
+  local view head
+  view="$(gh pr view "$pr" --repo "$repo" --json headRefOid)" \
+    || fail "Unable to read the head commit of pull request ${pr}"
+  head="$(jq -r '.headRefOid | strings' <<<"$view" 2>/dev/null)" || head=""
+  [[ -n "$head" ]] || fail "gh pr view returned no head commit"
+  [[ "$head" == "$expected_head" ]] \
+    || not_merged "The head commit changed from ${expected_head} to ${head}"
+}
+
+deadline=$(( $(date +%s) + wait_minutes * 60 ))
+while :; do
+  require_unchanged_head
+
+  # gh pr checks exits non-zero while a check is pending or has failed, even
+  # when it prints a valid check list, so only its output is judged.
+  raw="$(gh pr checks "$pr" --repo "$repo" --json bucket,link,name)" || :
+  # A job's own check links to /job/<check run ID>; a Checks API run links to
+  # /runs/<id>, whose ID may equal a job's, so only the /job/ form is excluded.
+  checks="$(jq -c --arg own "/job/${check_run_id}" '
+      if type == "array" and all(.[]; type == "object"
+          and (.bucket | type) == "string" and (.link | type) == "string")
+      then [.[] | select(.link | endswith($own) | not)]
+      else error("not a check list") end' <<<"$raw" 2>/dev/null)" || checks=""
+  [[ -n "$checks" ]] || fail "gh pr checks returned no valid check list"
+
+  jq -e 'any(.[]; .bucket == "fail" or .bucket == "cancel")' <<<"$checks" >/dev/null \
+    && not_merged "A check failed or was cancelled"
+  jq -e 'all(.[]; .bucket == "pass" or .bucket == "skipping" or .bucket == "pending")' <<<"$checks" >/dev/null \
+    || fail "A check is in a state gh pr checks does not document"
+
+  # With no check but this job's own, nothing has shown the update works yet.
+  if jq -e 'length > 0 and all(.[]; .bucket == "pass" or .bucket == "skipping")' <<<"$checks" >/dev/null; then
+    require_unchanged_head
+    if gh pr merge "$pr" --repo "$repo" "--${merge_method}" --match-head-commit "$expected_head"; then
+      echo "Every observed check passed; merged pull request ${pr}."
+    else
+      echo "::warning::The merge of pull request ${pr} was rejected; check the token permissions and the branch rules."
+    fi
+    exit 0
+  fi
+
+  (( $(date +%s) < deadline )) \
+    || not_merged "The checks did not finish within ${wait_minutes} minutes"
+  sleep 20
+done

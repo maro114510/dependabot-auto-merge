@@ -6,14 +6,46 @@ setup() {
   mkdir -p "${BATS_TEST_TMPDIR}/bin"
   GH_CALLS="${BATS_TEST_TMPDIR}/gh-calls"
   export GH_CALLS
-  # Stands in for the GitHub CLI: prints the fixture at FAKE_COMMITS_FILE as the API body.
+  FAKE_DIR="${BATS_TEST_TMPDIR}/fake"
+  export FAKE_DIR
+  mkdir -p "$FAKE_DIR"
+  # Stands in for the GitHub CLI: answers each command from the fixtures in FAKE_DIR.
   cat >"${BATS_TEST_TMPDIR}/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_CALLS"
 [[ -z "${FAKE_GH_FAIL:-}" ]] || exit 1
-cat "$FAKE_COMMITS_FILE"
+# Prints the next fixture of a numbered sequence; the last one repeats once the sequence ends.
+next_fixture() {
+  local counter="${FAKE_DIR}/$1.calls" n
+  n=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" >"$counter"
+  while (( n > 1 )) && [[ ! -e "${FAKE_DIR}/$1.$n" ]]; do n=$(( n - 1 )); done
+  cat "${FAKE_DIR}/$1.$n"
+}
+case "$1 $2" in
+  "pr view") next_fixture head ;;
+  "pr checks")
+    checks="$(next_fixture checks)"
+    echo "$checks"
+    # gh exits 1 once a check fails and 8 while one is pending, even with --json.
+    if jq -e 'any(.[]; .bucket == "fail")' <<<"$checks" >/dev/null 2>&1; then exit 1; fi
+    if jq -e 'any(.[]; .bucket == "pending")' <<<"$checks" >/dev/null 2>&1; then exit 8; fi
+    ;;
+  "pr merge") [[ -z "${FAKE_MERGE_FAIL:-}" ]] || exit 1 ;;
+  *) cat "$FAKE_COMMITS_FILE" ;;
+esac
 EOF
-  chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
+  # A clock the test controls: sleep advances it instead of waiting.
+  echo 1765000000 >"${FAKE_DIR}/clock"
+  cat >"${BATS_TEST_TMPDIR}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+echo $(( $(cat "${FAKE_DIR}/clock") + ${1%s} )) >"${FAKE_DIR}/clock"
+EOF
+  cat >"${BATS_TEST_TMPDIR}/bin/date" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "+%s" ]]; then cat "\${FAKE_DIR}/clock"; else exec $(command -v date) "\$@"; fi
+EOF
+  chmod +x "${BATS_TEST_TMPDIR}/bin/gh" "${BATS_TEST_TMPDIR}/bin/sleep" "${BATS_TEST_TMPDIR}/bin/date"
   PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 
   GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/github-output"
@@ -23,9 +55,57 @@ EOF
   export REPO="octo/repo"
   export PR="7"
   export GH_TOKEN="token"
+  export MERGE_METHOD="squash"
+  export WAIT_MINUTES="20"
+  export EXPECTED_HEAD="$TRIGGERING_HEAD"
+  export CHECK_RUN_ID="$OWN_JOB"
   FAKE_COMMITS_FILE="${BATS_TEST_TMPDIR}/commits.json"
   export FAKE_COMMITS_FILE
   signed_dependabot_commits >"$FAKE_COMMITS_FILE"
+  head_sequence "$TRIGGERING_HEAD"
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
+}
+
+# The head commit of the event that triggered the run, and a commit pushed after it.
+TRIGGERING_HEAD=07b4a367fc026fd218244a40ddac505ade19ca3ee310f8c1c71b49a5e303b5b7
+PUSHED_HEAD=5bd6e9e0744d247e95aa846682f1ff45b4158f83c52a3ba4664f998758f65a4a
+# The run and job of this auto-merge job, and the run of another workflow.
+OWN_RUN=47568659378
+OWN_JOB=145826180339
+CI_RUN=47568659312
+
+# The head commits gh pr view --json headRefOid reports, one per call; the last repeats.
+head_sequence() {
+  local n=0 sha
+  rm -f "${FAKE_DIR}"/head.*
+  for sha in "$@"; do
+    n=$((n + 1))
+    printf '{"headRefOid":"%s"}\n' "$sha" >"${FAKE_DIR}/head.${n}"
+  done
+}
+
+# The check lists gh pr checks --json bucket,link,name reports, one per call; the last repeats.
+checks_sequence() {
+  local n=0 checks
+  rm -f "${FAKE_DIR}"/checks.*
+  for checks in "$@"; do
+    n=$((n + 1))
+    echo "$checks" >"${FAKE_DIR}/checks.${n}"
+  done
+}
+
+# A check of a GitHub Actions job, as gh pr checks prints it.
+actions_job() {
+  local name="$1" bucket="$2" run="$3" job="$4"
+  printf '{"bucket":"%s","link":"https://github.com/octo/repo/actions/runs/%s/job/%s","name":"%s"}' \
+    "$bucket" "$run" "$job" "$name"
+}
+
+# A check run created through the Checks API, as gh pr checks prints it.
+checks_api_run() {
+  local name="$1" bucket="$2" id="$3"
+  printf '{"bucket":"%s","link":"https://github.com/octo/repo/runs/%s","name":"%s"}' \
+    "$bucket" "$id" "$name"
 }
 
 # One dependency as dependabot/fetch-metadata prints it in updated-dependencies-json.
@@ -249,4 +329,198 @@ assert_error() {
   unset UPDATED_DEPENDENCIES_JSON
   run bash "$SCRIPT"
   assert_error
+}
+
+# Runs the script on a patch update, which the eligibility half lets through.
+run_eligible() {
+  run_with "[$(dependency version-update:semver-patch 1.0.1)]"
+}
+
+assert_merged_with() {
+  local method="$1"
+  [ "$status" -eq 0 ]
+  grep -qx "pr merge 7 --repo octo/repo --${method} --match-head-commit ${TRIGGERING_HEAD}" "$GH_CALLS"
+}
+
+assert_not_merged() {
+  [ "$status" -eq 0 ]
+  if grep -q '^pr merge' "$GH_CALLS"; then return 1; fi
+  [[ "$output" == *"::notice::"* ]]
+}
+
+assert_not_merged_by_error() {
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::error::"* ]]
+  if grep -q '^pr merge' "$GH_CALLS" 2>/dev/null; then return 1; fi
+}
+
+# Seconds the fake clock advanced while the script ran.
+waited_seconds() {
+  echo $(( $(cat "${FAKE_DIR}/clock") - 1765000000 ))
+}
+
+@test "every observed check passing merges with the triggering head commit specified" {
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_merged_with squash
+}
+
+@test "a skipped check counts as passed and the pull request merges" {
+  checks_sequence "[$(actions_job bats pass "$CI_RUN" 145826180334),$(actions_job deploy skipping "$CI_RUN" 145826180777)]"
+  run_eligible
+  assert_merged_with squash
+}
+
+@test "the merge uses the merge method given" {
+  MERGE_METHOD=rebase
+  run_eligible
+  assert_merged_with rebase
+}
+
+@test "a pending check is waited for and the pull request merges once it passes" {
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_merged_with squash
+  [ "$(waited_seconds)" -gt 0 ]
+}
+
+@test "a failed check leaves the pull request unmerged" {
+  checks_sequence "[$(actions_job bats fail "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a cancelled check leaves the pull request unmerged" {
+  checks_sequence "[$(actions_job bats cancel "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a check failing during the wait leaves the pull request unmerged" {
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats fail "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a check still pending when the wait deadline passes leaves the pull request unmerged" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job bats pending "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -ge 60 ]
+}
+
+@test "no check other than this job's own leaves the pull request unmerged at the deadline" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB")]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -ge 60 ]
+}
+
+@test "a head commit change during the wait leaves the pull request unmerged" {
+  head_sequence "$TRIGGERING_HEAD" "$PUSHED_HEAD"
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a head commit change right before merging leaves the pull request unmerged" {
+  head_sequence "$TRIGGERING_HEAD" "$PUSHED_HEAD"
+  checks_sequence "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -eq 0 ]
+}
+
+@test "another job of the same run as this job is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" 145826180340),$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a Checks API check run whose ID equals this job's check run ID is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(checks_api_run 'Test Results' pending "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a job whose ID ends in this job's check run ID is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" "9${OWN_JOB}"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a rejected merge ends with a warning and exit 0" {
+  FAKE_MERGE_FAIL=1
+  export FAKE_MERGE_FAIL
+  run_eligible
+  [ "$status" -eq 0 ]
+  grep -q '^pr merge' "$GH_CALLS"
+  [[ "$output" == *"::warning::"* ]]
+}
+
+@test "an unsupported merge method ends in an error before any API call" {
+  MERGE_METHOD=fast-forward
+  run_eligible
+  assert_not_merged_by_error
+  [ ! -e "$GH_CALLS" ]
+}
+
+@test "a wait of 0 minutes ends in an error" {
+  WAIT_MINUTES=0
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a wait of 26 minutes ends in an error" {
+  WAIT_MINUTES=26
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a wait that is not a whole number of minutes ends in an error" {
+  WAIT_MINUTES=1.5
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a triggering head that is not a commit SHA ends in an error" {
+  EXPECTED_HEAD=main
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a missing check run ID of this job ends in an error" {
+  unset CHECK_RUN_ID
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a check in a state gh does not document ends in an error" {
+  checks_sequence "[$(actions_job bats unknown "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a check list that is not JSON ends in an error" {
+  checks_sequence 'no checks reported'
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "an empty response from gh pr checks ends in an error" {
+  checks_sequence ''
+  run_eligible
+  assert_not_merged_by_error
 }
