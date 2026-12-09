@@ -349,7 +349,8 @@ assert_not_merged() {
 }
 
 assert_not_merged_by_error() {
-  assert_error
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"::error::"* ]]
   if grep -q '^pr merge' "$GH_CALLS" 2>/dev/null; then return 1; fi
 }
 
