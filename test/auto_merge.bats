@@ -6,14 +6,46 @@ setup() {
   mkdir -p "${BATS_TEST_TMPDIR}/bin"
   GH_CALLS="${BATS_TEST_TMPDIR}/gh-calls"
   export GH_CALLS
-  # Stands in for the GitHub CLI: prints the fixture at FAKE_COMMITS_FILE as the API body.
+  FAKE_DIR="${BATS_TEST_TMPDIR}/fake"
+  export FAKE_DIR
+  mkdir -p "$FAKE_DIR"
+  # Stands in for the GitHub CLI: answers each command from the fixtures in FAKE_DIR.
   cat >"${BATS_TEST_TMPDIR}/bin/gh" <<'EOF'
 #!/usr/bin/env bash
 echo "$*" >>"$GH_CALLS"
 [[ -z "${FAKE_GH_FAIL:-}" ]] || exit 1
-cat "$FAKE_COMMITS_FILE"
+# Prints the next fixture of a numbered sequence; the last one repeats once the sequence ends.
+next_fixture() {
+  local counter="${FAKE_DIR}/$1.calls" n
+  n=$(( $(cat "$counter" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" >"$counter"
+  while (( n > 1 )) && [[ ! -e "${FAKE_DIR}/$1.$n" ]]; do n=$(( n - 1 )); done
+  cat "${FAKE_DIR}/$1.$n"
+}
+case "$1 $2" in
+  "pr view") next_fixture head ;;
+  "pr checks")
+    checks="$(next_fixture checks)"
+    echo "$checks"
+    # gh exits 1 once a check fails and 8 while one is pending, even with --json.
+    if jq -e 'any(.[]; .bucket == "fail")' <<<"$checks" >/dev/null 2>&1; then exit 1; fi
+    if jq -e 'any(.[]; .bucket == "pending")' <<<"$checks" >/dev/null 2>&1; then exit 8; fi
+    ;;
+  "pr merge") [[ -z "${FAKE_MERGE_FAIL:-}" ]] || exit 1 ;;
+  *) cat "$FAKE_COMMITS_FILE" ;;
+esac
 EOF
-  chmod +x "${BATS_TEST_TMPDIR}/bin/gh"
+  # A clock the test controls: sleep advances it instead of waiting.
+  echo 1765000000 >"${FAKE_DIR}/clock"
+  cat >"${BATS_TEST_TMPDIR}/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+echo $(( $(cat "${FAKE_DIR}/clock") + ${1%s} )) >"${FAKE_DIR}/clock"
+EOF
+  cat >"${BATS_TEST_TMPDIR}/bin/date" <<EOF
+#!/usr/bin/env bash
+if [[ "\$*" == "+%s" ]]; then cat "\${FAKE_DIR}/clock"; else exec $(command -v date) "\$@"; fi
+EOF
+  chmod +x "${BATS_TEST_TMPDIR}/bin/gh" "${BATS_TEST_TMPDIR}/bin/sleep" "${BATS_TEST_TMPDIR}/bin/date"
   PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
 
   GITHUB_OUTPUT="${BATS_TEST_TMPDIR}/github-output"
@@ -23,9 +55,57 @@ EOF
   export REPO="octo/repo"
   export PR="7"
   export GH_TOKEN="token"
+  export MERGE_METHOD="squash"
+  export WAIT_MINUTES="20"
+  export EXPECTED_HEAD="$TRIGGERING_HEAD"
+  export CHECK_RUN_ID="$OWN_JOB"
   FAKE_COMMITS_FILE="${BATS_TEST_TMPDIR}/commits.json"
   export FAKE_COMMITS_FILE
   signed_dependabot_commits >"$FAKE_COMMITS_FILE"
+  head_sequence "$TRIGGERING_HEAD"
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
+}
+
+# The head commit of the event that triggered the run, and a commit pushed after it.
+TRIGGERING_HEAD=07b4a367fc026fd218244a40ddac505ade19ca3ee310f8c1c71b49a5e303b5b7
+PUSHED_HEAD=5bd6e9e0744d247e95aa846682f1ff45b4158f83c52a3ba4664f998758f65a4a
+# The run and job of this auto-merge job, and the run of another workflow.
+OWN_RUN=47568659378
+OWN_JOB=145826180339
+CI_RUN=47568659312
+
+# The head commits gh pr view --json headRefOid reports, one per call; the last repeats.
+head_sequence() {
+  local n=0 sha
+  rm -f "${FAKE_DIR}"/head.*
+  for sha in "$@"; do
+    n=$((n + 1))
+    printf '{"headRefOid":"%s"}\n' "$sha" >"${FAKE_DIR}/head.${n}"
+  done
+}
+
+# The check lists gh pr checks --json bucket,link,name reports, one per call; the last repeats.
+checks_sequence() {
+  local n=0 checks
+  rm -f "${FAKE_DIR}"/checks.*
+  for checks in "$@"; do
+    n=$((n + 1))
+    echo "$checks" >"${FAKE_DIR}/checks.${n}"
+  done
+}
+
+# A check of a GitHub Actions job, as gh pr checks prints it.
+actions_job() {
+  local name="$1" bucket="$2" run="$3" job="$4"
+  printf '{"bucket":"%s","link":"https://github.com/octo/repo/actions/runs/%s/job/%s","name":"%s"}' \
+    "$bucket" "$run" "$job" "$name"
+}
+
+# A check run created through the Checks API, as gh pr checks prints it.
+checks_api_run() {
+  local name="$1" bucket="$2" id="$3"
+  printf '{"bucket":"%s","link":"https://github.com/octo/repo/runs/%s","name":"%s"}' \
+    "$bucket" "$id" "$name"
 }
 
 # One dependency as dependabot/fetch-metadata prints it in updated-dependencies-json.
