@@ -330,3 +330,196 @@ assert_error() {
   run bash "$SCRIPT"
   assert_error
 }
+
+# Runs the script on a patch update, which the eligibility half lets through.
+run_eligible() {
+  run_with "[$(dependency version-update:semver-patch 1.0.1)]"
+}
+
+assert_merged_with() {
+  local method="$1"
+  [ "$status" -eq 0 ]
+  grep -qx "pr merge 7 --repo octo/repo --${method} --match-head-commit ${TRIGGERING_HEAD}" "$GH_CALLS"
+}
+
+assert_not_merged() {
+  [ "$status" -eq 0 ]
+  if grep -q '^pr merge' "$GH_CALLS"; then return 1; fi
+  [[ "$output" == *"::notice::"* ]]
+}
+
+assert_not_merged_by_error() {
+  assert_error
+  if grep -q '^pr merge' "$GH_CALLS" 2>/dev/null; then return 1; fi
+}
+
+# Seconds the fake clock advanced while the script ran.
+waited_seconds() {
+  echo $(( $(cat "${FAKE_DIR}/clock") - 1765000000 ))
+}
+
+@test "every observed check passing merges with the triggering head commit specified" {
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_merged_with squash
+}
+
+@test "a skipped check counts as passed and the pull request merges" {
+  checks_sequence "[$(actions_job bats pass "$CI_RUN" 145826180334),$(actions_job deploy skipping "$CI_RUN" 145826180777)]"
+  run_eligible
+  assert_merged_with squash
+}
+
+@test "the merge uses the merge method given" {
+  MERGE_METHOD=rebase
+  run_eligible
+  assert_merged_with rebase
+}
+
+@test "a pending check is waited for and the pull request merges once it passes" {
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_merged_with squash
+  [ "$(waited_seconds)" -gt 0 ]
+}
+
+@test "a failed check leaves the pull request unmerged" {
+  checks_sequence "[$(actions_job bats fail "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a cancelled check leaves the pull request unmerged" {
+  checks_sequence "[$(actions_job bats cancel "$CI_RUN" 145826180334),$(actions_job shellcheck pass "$CI_RUN" 145826180009)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a check failing during the wait leaves the pull request unmerged" {
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats fail "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a check still pending when the wait deadline passes leaves the pull request unmerged" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job bats pending "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -ge 60 ]
+}
+
+@test "no check other than this job's own leaves the pull request unmerged at the deadline" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB")]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -ge 60 ]
+}
+
+@test "a head commit change during the wait leaves the pull request unmerged" {
+  head_sequence "$TRIGGERING_HEAD" "$PUSHED_HEAD"
+  checks_sequence \
+    "[$(actions_job bats pending "$CI_RUN" 145826180334)]" \
+    "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a head commit change right before merging leaves the pull request unmerged" {
+  head_sequence "$TRIGGERING_HEAD" "$PUSHED_HEAD"
+  checks_sequence "[$(actions_job bats pass "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged
+  [ "$(waited_seconds)" -eq 0 ]
+}
+
+@test "another job of the same run as this job is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" 145826180340)]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a Checks API check run whose ID equals this job's check run ID is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(checks_api_run 'Test Results' pending "$OWN_JOB")]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a job whose ID ends in this job's check run ID is not excluded" {
+  WAIT_MINUTES=1
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" "9${OWN_JOB}")]"
+  run_eligible
+  assert_not_merged
+}
+
+@test "a rejected merge ends with a warning and exit 0" {
+  FAKE_MERGE_FAIL=1
+  export FAKE_MERGE_FAIL
+  run_eligible
+  [ "$status" -eq 0 ]
+  grep -q '^pr merge' "$GH_CALLS"
+  [[ "$output" == *"::warning::"* ]]
+}
+
+@test "an unsupported merge method ends in an error before any API call" {
+  MERGE_METHOD=fast-forward
+  run_eligible
+  assert_not_merged_by_error
+  [ ! -e "$GH_CALLS" ]
+}
+
+@test "a wait of 0 minutes ends in an error" {
+  WAIT_MINUTES=0
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a wait of 26 minutes ends in an error" {
+  WAIT_MINUTES=26
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a wait that is not a whole number of minutes ends in an error" {
+  WAIT_MINUTES=1.5
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a triggering head that is not a commit SHA ends in an error" {
+  EXPECTED_HEAD=main
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a missing check run ID of this job ends in an error" {
+  unset CHECK_RUN_ID
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a check in a state gh does not document ends in an error" {
+  checks_sequence "[$(actions_job bats unknown "$CI_RUN" 145826180334)]"
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "a check list that is not JSON ends in an error" {
+  checks_sequence 'no checks reported'
+  run_eligible
+  assert_not_merged_by_error
+}
+
+@test "an empty response from gh pr checks ends in an error" {
+  checks_sequence ''
+  run_eligible
+  assert_not_merged_by_error
+}
