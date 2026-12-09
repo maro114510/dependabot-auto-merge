@@ -442,21 +442,21 @@ waited_seconds() {
 
 @test "another job of the same run as this job is not excluded" {
   WAIT_MINUTES=1
-  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" 145826180340)]"
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" 145826180340),$(actions_job bats pass "$CI_RUN" 145826180334)]"
   run_eligible
   assert_not_merged
 }
 
 @test "a Checks API check run whose ID equals this job's check run ID is not excluded" {
   WAIT_MINUTES=1
-  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(checks_api_run 'Test Results' pending "$OWN_JOB")]"
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(checks_api_run 'Test Results' pending "$OWN_JOB"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
   run_eligible
   assert_not_merged
 }
 
 @test "a job whose ID ends in this job's check run ID is not excluded" {
   WAIT_MINUTES=1
-  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" "9${OWN_JOB}")]"
+  checks_sequence "[$(actions_job auto-merge pending "$OWN_RUN" "$OWN_JOB"),$(actions_job lint pending "$OWN_RUN" "9${OWN_JOB}"),$(actions_job bats pass "$CI_RUN" 145826180334)]"
   run_eligible
   assert_not_merged
 }
