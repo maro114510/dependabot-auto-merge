@@ -247,7 +247,7 @@ $(updates example.com/mod 2.0.0 2.1.0)"
 }
 
 @test "a commit without a linked GitHub user is left open" {
-  printf '[{"author":null,"committer":null,"commit":{"verification":{"verified":true}}}]' >"$FAKE_COMMITS_FILE"
+  printf '[{"author":null,"committer":null,"commit":{"message":"","verification":{"verified":true}}}]' >"$FAKE_COMMITS_FILE"
   run_with "[$(dependency version-update:semver-patch 1.0.1)]"
   assert_left_open
 }
