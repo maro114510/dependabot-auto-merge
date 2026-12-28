@@ -56,10 +56,11 @@ check_run_id="${CHECK_RUN_ID:-}"
 # a dependency that has none.
 jq -e 'type == "array" and length > 0 and all(.[];
     type == "object"
+    and (.dependencyName | type) == "string" and (.dependencyName | length) > 0
     and (.updateType | type) == "string"
     and (.newVersion | type) == "string" and (.newVersion | length) > 0)' \
   <<<"$dependencies" >/dev/null 2>&1 \
-  || fail "UPDATED_DEPENDENCIES_JSON must be a non-empty array of dependencies with updateType and newVersion"
+  || fail "UPDATED_DEPENDENCIES_JSON must be a non-empty array of dependencies with dependencyName, updateType, and newVersion"
 
 jq -e 'all(.[];
     .updateType == "version-update:semver-patch"
@@ -78,7 +79,8 @@ pages="$(gh api --paginate "repos/${repo}/pulls/${pr}/commits?per_page=100")" \
 commits="$(jq -c -s 'add' <<<"$pages" 2>/dev/null)" \
   || fail "The commits API returned malformed data"
 
-jq -e 'type == "array" and length > 0 and all(.[]; (.commit.verification.verified | type) == "boolean")' \
+jq -e 'type == "array" and length > 0 and all(.[];
+    (.commit.verification.verified | type) == "boolean" and (.commit.message | type) == "string")' \
   <<<"$commits" >/dev/null 2>&1 \
   || fail "The commits API returned no commits or malformed commits"
 
@@ -90,6 +92,35 @@ jq -e 'all(.[];
     and .commit.verification.verified == true)' \
   <<<"$commits" >/dev/null \
   || left_open "Not every commit is a verified commit by dependabot[bot]"
+
+# The declared update type and newVersion can both be wrong while the text of
+# the same message names another major version, so the text is judged too.
+# A line that should state versions but does not becomes an empty entry.
+stated="$(jq -c '[.[].commit.message | split("\n")[] | rtrimstr("\r")
+    | if startswith("Updates `") then
+        [capture("^Updates `(?<name>[^`]+)` from (?<from>\\S+) to (?<to>\\S+)$")][0] // {}
+      else
+        capture("^Bumps (?:\\[(?<linked>[^\\]]+)\\]\\([^ ]*\\)|(?<plain>\\S+)) from (?<from>\\S+) to (?<to>\\S+?)\\.(?: |$)")
+        | {name: (.linked // .plain), from, to}
+      end]' <<<"$commits")" \
+  || fail "Unable to read the versions in the commit messages of pull request ${pr}"
+
+# The major version of each side; null when the side is not a version number.
+majors="$(jq -c 'def major: [capture("^v?(?<major>[0-9]+)(?:[.+-]|$)").major][0];
+    map({name, from: (.from // "" | major), to: (.to // "" | major)})' <<<"$stated")" \
+  || fail "Unable to compare the versions in the commit messages of pull request ${pr}"
+
+jq -e 'any(.[]; .from != null and .to != null and .from != .to)' <<<"$majors" >/dev/null \
+  && left_open "A commit message names a new major version"
+
+# Each dependency needs a line of its own, or its versions were never compared.
+jq -e --argjson dependencies "$dependencies" '. as $stated
+    | all(.[]; .from != null and .to != null)
+    and ($dependencies | group_by(.dependencyName) | all(.[];
+      .[0].dependencyName as $name
+      | length <= ([$stated[] | select(.name == $name)] | length)))' \
+  <<<"$majors" >/dev/null \
+  || left_open "The versions of every dependency cannot be read from the commit messages"
 
 echo "Every dependency is a patch or minor update to a released version, and every commit is by dependabot[bot]."
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
