@@ -470,6 +470,16 @@ run_with_fixture() {
   assert_eligible
 }
 
+@test "a single apm update as Dependabot words it proceeds" {
+  run_with_fixture apm-single "[$(dependency version-update:semver-patch 0.2.1 airohq/agent-skills/skills/documentation-writer)]"
+  assert_eligible
+}
+
+@test "a grouped apm update as Dependabot words it proceeds" {
+  run_with_fixture apm-group "[$(dependency version-update:semver-patch 0.6.19 addyosmani/agent-skills/skills/constraint-driven-development),$(dependency version-update:semver-patch 0.6.19 addyosmani/agent-skills/skills/doubt-driven-development)]"
+  assert_eligible
+}
+
 # Runs the script on a patch update, which the eligibility half lets through.
 run_eligible() {
   run_with "[$(dependency version-update:semver-patch 1.0.1)]"

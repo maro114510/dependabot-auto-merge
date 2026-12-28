@@ -1,0 +1,28 @@
+build(deps): bump the agent-skills group across 1 directory with 2 updates
+
+Bumps the agent-skills group with 2 updates in the / directory: [addyosmani/agent-skills/skills/constraint-driven-development](https://github.com/addyosmani/agent-skills) and [addyosmani/agent-skills/skills/doubt-driven-development](https://github.com/addyosmani/agent-skills).
+
+
+Updates `addyosmani/agent-skills/skills/constraint-driven-development` from 0.6.18 to 0.6.19
+- [Release notes](https://github.com/addyosmani/agent-skills/releases)
+- [Commits](https://github.com/addyosmani/agent-skills/compare/0.6.18...0.6.19)
+
+Updates `addyosmani/agent-skills/skills/doubt-driven-development` from 0.6.18 to 0.6.19
+- [Release notes](https://github.com/addyosmani/agent-skills/releases)
+- [Commits](https://github.com/addyosmani/agent-skills/compare/0.6.18...0.6.19)
+
+---
+updated-dependencies:
+- dependency-name: addyosmani/agent-skills/skills/constraint-driven-development
+  dependency-version: 0.6.19
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+  dependency-group: agent-skills
+- dependency-name: addyosmani/agent-skills/skills/doubt-driven-development
+  dependency-version: 0.6.19
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+  dependency-group: agent-skills
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
