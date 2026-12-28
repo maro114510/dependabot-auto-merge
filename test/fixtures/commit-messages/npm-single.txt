@@ -1,0 +1,15 @@
+chore(deps): bump @deepseek-ai/dsh in /dot_config/dsh
+
+Bumps [@deepseek-ai/dsh](https://github.com/deepseek-ai/deepseek-harness/tree/HEAD/apps/cli) from 0.3.0-rc.3 to 0.3.0-rc.4.
+- [Release notes](https://github.com/deepseek-ai/deepseek-harness/releases)
+- [Commits](https://github.com/deepseek-ai/deepseek-harness/commits/dsh-v0.3.0-rc.4/apps/cli)
+
+---
+updated-dependencies:
+- dependency-name: "@deepseek-ai/dsh"
+  dependency-version: 0.3.0-rc.4
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>

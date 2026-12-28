@@ -110,16 +110,32 @@ checks_api_run() {
 
 # One dependency as dependabot/fetch-metadata prints it in updated-dependencies-json.
 dependency() {
-  local update_type="$1" new_version="$2"
-  printf '{"dependencyName":"example.com/mod","updateType":"%s","prevVersion":"1.0.0","newVersion":"%s"}' \
-    "$update_type" "$new_version"
+  local update_type="$1" new_version="$2" name="${3-example.com/mod}"
+  printf '{"dependencyName":"%s","updateType":"%s","prevVersion":"1.0.0","newVersion":"%s"}' \
+    "$name" "$update_type" "$new_version"
 }
 
 # One commit as the pull request commits API returns it.
 commit() {
   local author="$1" committer="$2" verified="$3"
-  printf '{"author":{"login":"%s"},"committer":{"login":"%s"},"commit":{"verification":{"verified":%s}}}' \
-    "$author" "$committer" "$verified"
+  local message="${4-$(bumps 1.0.0 1.0.1)}"
+  printf '{"author":{"login":"%s"},"committer":{"login":"%s"},"commit":{"message":%s,"verification":{"verified":%s}}}' \
+    "$author" "$committer" "$(printf '%s' "$message" | jq -Rs .)" "$verified"
+}
+
+# The line a single update's commit message states its versions in.
+bumps() {
+  echo "Bumps [example.com/mod](https://example.com/mod) from $1 to $2."
+}
+
+# The line a grouped update's commit message states one dependency's versions in.
+updates() {
+  echo "Updates \`$1\` from $2 to $3"
+}
+
+# One verified Dependabot commit with the given message.
+message_is() {
+  printf '[%s]' "$(commit 'dependabot[bot]' web-flow true "$1")" >"$FAKE_COMMITS_FILE"
 }
 
 signed_dependabot_commits() {
@@ -160,6 +176,8 @@ assert_error() {
 }
 
 @test "a group mixing patch and minor updates proceeds" {
+  message_is "$(updates example.com/mod 1.0.0 1.0.1)
+$(updates example.com/mod 2.0.0 2.1.0)"
   run_with "[$(dependency version-update:semver-patch 1.0.1),$(dependency version-update:semver-minor 2.1.0)]"
   assert_eligible
 }
@@ -272,6 +290,17 @@ assert_error() {
   assert_error
 }
 
+@test "a dependency without a dependencyName field ends in an error" {
+  run_with '[{"updateType":"version-update:semver-patch","newVersion":"1.0.1"}]'
+  assert_error
+}
+
+@test "a commit without a message ends in an error" {
+  echo '[{"author":{"login":"dependabot[bot]"},"committer":{"login":"web-flow"},"commit":{"verification":{"verified":true}}}]' >"$FAKE_COMMITS_FILE"
+  run_with "[$(dependency version-update:semver-patch 1.0.1)]"
+  assert_error
+}
+
 @test "a dependency without a newVersion field ends in an error" {
   run_with '[{"dependencyName":"example.com/mod","updateType":"version-update:semver-patch"}]'
   assert_error
@@ -329,6 +358,116 @@ assert_error() {
   unset UPDATED_DEPENDENCIES_JSON
   run bash "$SCRIPT"
   assert_error
+}
+
+@test "a dependency declared minor whose message names a new major version is left open" {
+  message_is "$(bumps 7.39.0 8.12.0)"
+  run_with "[$(dependency version-update:semver-minor 8.12.0)]"
+  assert_left_open
+}
+
+@test "a new major version in the message is left open when newVersion is wrong too" {
+  message_is "$(bumps 7.39.0 8.12.0)"
+  run_with "[$(dependency version-update:semver-minor 7.40.0)]"
+  assert_left_open
+}
+
+@test "a group with one new major version among correct updates is left open" {
+  message_is "$(updates first 1.0.0 1.1.0)
+$(updates second 7.39.0 8.12.0)
+$(updates third 2.0.0 2.0.1)"
+  run_with "[$(dependency version-update:semver-minor 1.1.0 first),$(dependency version-update:semver-minor 7.40.0 second),$(dependency version-update:semver-patch 2.0.1 third)]"
+  assert_left_open
+}
+
+@test "a major version named by a later commit is left open" {
+  printf '[%s,%s]' "$(commit 'dependabot[bot]' web-flow true)" \
+    "$(commit 'dependabot[bot]' web-flow true "$(bumps 7.39.0 8.12.0)")" >"$FAKE_COMMITS_FILE"
+  run_with "[$(dependency version-update:semver-minor 7.40.0)]"
+  assert_left_open
+}
+
+@test "a message that states no versions is left open" {
+  message_is "Updates the requirements on [example.com/mod](https://example.com/mod) to permit the latest version."
+  run_with "[$(dependency version-update:semver-minor 1.1.0)]"
+  assert_left_open
+}
+
+@test "a dependency the message states no versions for is left open" {
+  message_is "$(updates first 1.0.0 1.1.0)"
+  run_with "[$(dependency version-update:semver-minor 1.1.0 first),$(dependency version-update:semver-minor 1.1.0 second)]"
+  assert_left_open
+}
+
+@test "a dependency listed twice with versions stated once is left open" {
+  message_is "$(updates example.com/mod 1.0.0 1.1.0)"
+  run_with "[$(dependency version-update:semver-minor 1.1.0),$(dependency version-update:semver-minor 1.1.0)]"
+  assert_left_open
+}
+
+@test "an update line without a previous version is left open" {
+  message_is "$(bumps 1.0.0 1.1.0)
+Updates \`example.com/mod\` to 8.0.0"
+  run_with "[$(dependency version-update:semver-minor 1.1.0)]"
+  assert_left_open
+}
+
+@test "versions that are commit hashes are left open" {
+  message_is "$(bumps 3f2c9ab 3d41e07)"
+  run_with "[$(dependency version-update:semver-minor 3d41e07)]"
+  assert_left_open
+}
+
+@test "a sentence following the versions on the same line does not stop the update" {
+  message_is "$(bumps 1.0.0 1.1.0) This release includes the previously tagged commit."
+  run_with "[$(dependency version-update:semver-minor 1.1.0)]"
+  assert_eligible
+}
+
+# Runs the script on a commit message Dependabot wrote, saved under fixtures.
+run_with_fixture() {
+  message_is "$(cat "${BATS_TEST_DIRNAME}/fixtures/commit-messages/$1.txt")"
+  run_with "$2"
+}
+
+@test "a single github-actions update as Dependabot words it proceeds" {
+  run_with_fixture github-actions-single "[$(dependency version-update:semver-minor 3.1.0 softprops/action-gh-release)]"
+  assert_eligible
+}
+
+@test "a grouped github-actions update as Dependabot words it proceeds" {
+  run_with_fixture github-actions-group "[$(dependency version-update:semver-minor 7.1.0 actions/setup-go),$(dependency version-update:semver-patch 6.1.4 amannn/action-semantic-pull-request),$(dependency version-update:semver-patch 4.1.2 aquaproj/aqua-installer)]"
+  assert_eligible
+}
+
+@test "a single gomod update as Dependabot words it proceeds" {
+  run_with_fixture gomod-single "[$(dependency version-update:semver-minor 0.48.0 golang.org/x/term)]"
+  assert_eligible
+}
+
+@test "a grouped gomod update as Dependabot words it proceeds" {
+  run_with_fixture gomod-group "[$(dependency version-update:semver-minor 0.61.0 golang.org/x/crypto),$(dependency version-update:semver-minor 0.49.0 golang.org/x/image)]"
+  assert_eligible
+}
+
+@test "a single npm update as Dependabot words it proceeds" {
+  run_with_fixture npm-single "[$(dependency version-update:semver-patch 0.3.0-rc.4 @deepseek-ai/dsh)]"
+  assert_eligible
+}
+
+@test "a grouped npm update as Dependabot words it proceeds" {
+  run_with_fixture npm-group "[$(dependency version-update:semver-minor 4.2.1 @deepseek-ai/cordis),$(dependency version-update:semver-minor 7.1.2 typescript)]"
+  assert_eligible
+}
+
+@test "a single bun update as Dependabot words it proceeds" {
+  run_with_fixture bun-single "[$(dependency version-update:semver-minor 1.5.0 @types/bun)]"
+  assert_eligible
+}
+
+@test "a grouped bun update as Dependabot words it proceeds" {
+  run_with_fixture bun-group "[$(dependency version-update:semver-minor 0.63.2 satori),$(dependency version-update:semver-patch 1.4.4 @types/bun)]"
+  assert_eligible
 }
 
 # Runs the script on a patch update, which the eligibility half lets through.

@@ -1,0 +1,14 @@
+build(deps): bump golang.org/x/term from 0.47.0 to 0.48.0
+
+Bumps [golang.org/x/term](https://github.com/golang/term) from 0.47.0 to 0.48.0.
+- [Commits](https://github.com/golang/term/compare/v0.47.0...v0.48.0)
+
+---
+updated-dependencies:
+- dependency-name: golang.org/x/term
+  dependency-version: 0.48.0
+  dependency-type: direct:production
+  update-type: version-update:semver-minor
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>

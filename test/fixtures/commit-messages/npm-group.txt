@@ -1,0 +1,28 @@
+build(deps-dev): bump the minor-and-patch group across 1 directory with 2 updates
+
+Bumps the minor-and-patch group with 2 updates in the / directory: [@deepseek-ai/cordis](https://github.com/deepseek-ai/deepseek-harness/tree/HEAD/vendor/cordis) and [typescript](https://github.com/microsoft/TypeScript).
+
+
+Updates `@deepseek-ai/cordis` from 4.1.0 to 4.2.1
+- [Release notes](https://github.com/deepseek-ai/deepseek-harness/releases)
+- [Commits](https://github.com/deepseek-ai/deepseek-harness/commits/HEAD/vendor/cordis)
+
+Updates `typescript` from 7.0.2 to 7.1.2
+- [Release notes](https://github.com/microsoft/TypeScript/releases)
+- [Commits](https://github.com/microsoft/TypeScript/compare/v7.0.2...v7.1.2)
+
+---
+updated-dependencies:
+- dependency-name: "@deepseek-ai/cordis"
+  dependency-version: 4.2.1
+  dependency-type: direct:development
+  update-type: version-update:semver-minor
+  dependency-group: minor-and-patch
+- dependency-name: typescript
+  dependency-version: 7.1.2
+  dependency-type: direct:development
+  update-type: version-update:semver-minor
+  dependency-group: minor-and-patch
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>

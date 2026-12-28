@@ -1,0 +1,28 @@
+chore(deps): bump the minor-and-patch group with 2 updates
+
+Bumps the minor-and-patch group with 2 updates: [satori](https://github.com/vercel/satori) and [@types/bun](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/HEAD/types/bun).
+
+
+Updates `satori` from 0.57.2 to 0.63.2
+- [Release notes](https://github.com/vercel/satori/releases)
+- [Commits](https://github.com/vercel/satori/compare/0.57.2...0.63.2)
+
+Updates `@types/bun` from 1.4.3 to 1.4.4
+- [Release notes](https://github.com/DefinitelyTyped/DefinitelyTyped/releases)
+- [Commits](https://github.com/DefinitelyTyped/DefinitelyTyped/commits/HEAD/types/bun)
+
+---
+updated-dependencies:
+- dependency-name: satori
+  dependency-version: 0.63.2
+  dependency-type: direct:production
+  update-type: version-update:semver-minor
+  dependency-group: minor-and-patch
+- dependency-name: "@types/bun"
+  dependency-version: 1.4.4
+  dependency-type: direct:development
+  update-type: version-update:semver-patch
+  dependency-group: minor-and-patch
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
