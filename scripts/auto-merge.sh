@@ -96,7 +96,7 @@ jq -e 'all(.[];
 # The declared update type and newVersion can both be wrong while the text of
 # the same message names another major version, so the text is judged too.
 # A line that should state versions but does not becomes an empty entry.
-stated="$(jq -c '[.[].commit.message | split("\n")[] | rtrimstr("\r")
+stated="$(jq -c '[.[].commit.message | split("\n")[]
     | if startswith("Updates `") then
         [capture("^Updates `(?<name>[^`]+)` from (?<from>\\S+) to (?<to>\\S+)$")][0] // {}
       else
