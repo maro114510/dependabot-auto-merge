@@ -47,6 +47,7 @@ The job runs only for pull requests created by `dependabot[bot]`. A pull request
 | Condition | Detail |
 |---|---|
 | Update size | Every dependency in the pull request is a patch or minor update. |
+| Stated versions | The commit messages state a `from X to Y` version pair for every dependency, and no pair changes the major version. |
 | Released version | No dependency is updated to a Go pseudo-version. |
 | Commits | Every commit is authored by `dependabot[bot]`, committed by GitHub, and has a verified signature. |
 | Checks | Every check observed on the pull request, other than this job's own, is `pass` or `skipping`. |
@@ -58,6 +59,8 @@ An ineligible pull request is left open with a notice, and the run succeeds. A p
 
 - A major update, or an update whose type Dependabot does not report.
   - In a group, one such dependency leaves the whole pull request open.
+- An update whose commit message names a new major version, whatever type Dependabot reports.
+- An update whose versions cannot be read from the commit message, such as a change of a version requirement or of a commit hash.
 - An update to a Go pseudo-version, whatever its form.
 - A pull request with a commit that a human wrote, that is unsigned, or that was not made through GitHub.
 - A pull request with a `fail` or `cancel` check.
@@ -72,3 +75,5 @@ An ineligible pull request is left open with a notice, and the run succeeds. A p
 - There is no retry after the deadline. A pull request still waiting for checks after `wait-minutes` stays open until the workflow runs again.
 - Checks that are registered late cannot be waited for. The workflow judges the checks it sees at each poll.
 - A pull request with no checks never merges.
+- The versions are read from the wording of Dependabot's commit message. If Dependabot changes that wording, updates stay open until this workflow follows.
+- A major update that both the declared type and the commit message describe as patch or minor is still merged.
