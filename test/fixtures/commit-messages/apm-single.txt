@@ -1,0 +1,14 @@
+Bump airohq/agent-skills/skills/documentation-writer from 0.2.0 to 0.2.1
+
+Bumps [airohq/agent-skills/skills/documentation-writer](https://github.com/airohq/agent-skills) from 0.2.0 to 0.2.1.
+- [Commits](https://github.com/airohq/agent-skills/compare/v0.2.0...v0.2.1)
+
+---
+updated-dependencies:
+- dependency-name: airohq/agent-skills/skills/documentation-writer
+  dependency-version: 0.2.1
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>

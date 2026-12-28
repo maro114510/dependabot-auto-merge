@@ -1,0 +1,15 @@
+chore(deps-dev): bump @types/bun from 1.4.4 to 1.5.0
+
+Bumps [@types/bun](https://github.com/DefinitelyTyped/DefinitelyTyped/tree/HEAD/types/bun) from 1.4.4 to 1.5.0.
+- [Release notes](https://github.com/DefinitelyTyped/DefinitelyTyped/releases)
+- [Commits](https://github.com/DefinitelyTyped/DefinitelyTyped/commits/HEAD/types/bun)
+
+---
+updated-dependencies:
+- dependency-name: "@types/bun"
+  dependency-version: 1.5.0
+  dependency-type: direct:development
+  update-type: version-update:semver-minor
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>

@@ -1,0 +1,38 @@
+build(deps): bump the minor-and-patch group with 3 updates
+
+Bumps the minor-and-patch group with 3 updates: [actions/setup-go](https://github.com/actions/setup-go), [amannn/action-semantic-pull-request](https://github.com/amannn/action-semantic-pull-request) and [aquaproj/aqua-installer](https://github.com/aquaproj/aqua-installer).
+
+
+Updates `actions/setup-go` from 7.0.0 to 7.1.0
+- [Release notes](https://github.com/actions/setup-go/releases)
+- [Commits](https://github.com/actions/setup-go/compare/b7ad1dad31e06c5925ef5d2fc7ad053ef454303e...d8cbb8045d7f43706b9177cceb36c1f91a6644d5)
+
+Updates `amannn/action-semantic-pull-request` from 6.1.1 to 6.1.4
+- [Release notes](https://github.com/amannn/action-semantic-pull-request/releases)
+- [Changelog](https://github.com/amannn/action-semantic-pull-request/blob/main/CHANGELOG.md)
+- [Commits](https://github.com/amannn/action-semantic-pull-request/compare/48f256284bd46cdaab1048c3721360e808335d50...66e72920af32222769c386d81f89656ebcb6d6d5)
+
+Updates `aquaproj/aqua-installer` from 4.1.1 to 4.1.2
+- [Release notes](https://github.com/aquaproj/aqua-installer/releases)
+- [Commits](https://github.com/aquaproj/aqua-installer/compare/611554c6f0137ba41c8dd15aca8bee82504ea461...b8be739961814ee66b9e0d505f4d5de0d2eff047)
+
+---
+updated-dependencies:
+- dependency-name: actions/setup-go
+  dependency-version: 7.1.0
+  dependency-type: direct:production
+  update-type: version-update:semver-minor
+  dependency-group: minor-and-patch
+- dependency-name: amannn/action-semantic-pull-request
+  dependency-version: 6.1.4
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+  dependency-group: minor-and-patch
+- dependency-name: aquaproj/aqua-installer
+  dependency-version: 4.1.2
+  dependency-type: direct:production
+  update-type: version-update:semver-patch
+  dependency-group: minor-and-patch
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>
